@@ -137,6 +137,15 @@ body.playing .eq i{animation:eq .5s ease-in-out infinite alternate}
 #ytwrap{position:fixed;right:0;bottom:0;width:200px;height:200px;opacity:0;pointer-events:none;z-index:-1}
 #ytwrap.show{opacity:1;pointer-events:auto;z-index:60;width:320px;height:180px;right:16px;bottom:16px;border:2px solid var(--gold);border-radius:10px;overflow:hidden}
 #ytwrap iframe{width:100%;height:100%}
+#ytwrap.peek{opacity:1;pointer-events:auto;z-index:70;width:420px;height:236px;right:16px;bottom:16px;border:2px solid var(--gold);border-radius:10px;overflow:hidden;box-shadow:0 20px 60px #000c}
+.ytm{display:none;position:absolute;background:#1a0307;z-index:2}
+#ytwrap.peek .ytm{display:block}
+.ytm.m1{top:0;left:0;right:0;height:62%;padding:14px 16px;color:var(--ink);font-size:16px;line-height:1.35}
+.ytm.m1 b{color:var(--gold2)}
+.ytm.m2{left:0;bottom:0;width:52%;height:38%}
+.ytm.m1 button{position:absolute;top:8px;right:8px;background:none;border:1px solid #8a3346;border-radius:8px;color:var(--ink);padding:4px 10px;cursor:pointer;min-height:36px}
+.ytm.m1 .arrow{position:absolute;right:22px;bottom:6px;color:var(--gold);font-size:22px}
+@media(max-width:600px){#ytwrap.peek{width:min(420px,92vw);height:calc(min(420px,92vw)*0.5625)}}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1d040a;border:1px solid var(--gold);border-radius:12px;padding:10px 16px;z-index:80;max-width:min(560px,92vw);opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.on{opacity:1}
 @media(max-width:600px){.board{gap:6px;padding:4px}.tile{min-height:70px}.sub{font-size:12px}.cat{font-size:14px;min-height:52px;padding:8px 4px}.two{grid-template-columns:1fr}.brand{font-size:22px}.top nav button{padding:8px 12px}}
@@ -148,7 +157,7 @@ body.playing .eq i{animation:eq .5s ease-in-out infinite alternate}
 <nav><button data-view="setup">Setup</button><button data-view="play">Play</button><button id="fsbtn" title="Hides the browser bar, so video titles can’t show">Full screen</button></nav></header>
 <main id="app"></main>
 <div id="modal" class="modal" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
-<div id="ytwrap"><div id="yt"></div></div>
+<div id="ytwrap"><div id="yt"></div><div class="ytm m1"><b>An ad is playing.</b><br>Click <b>Skip</b> in the corner below when it appears. This window hides itself when the song starts.<button type="button" id="peekx">Hide</button><span class="arrow" aria-hidden="true">↘</span></div><div class="ytm m2"></div></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script>
 {
@@ -198,13 +207,26 @@ window.onYouTubeIframeAPIReady=()=>{
     onError:e=>{document.body.classList.remove('playing');clipEnd=null;
       toast([101,150].includes(e.data)?'This video’s owner blocks playing it on other sites. Use a different upload of the song.':e.data===153||e.data===152?'YouTube refused to play here. Open the game from its web link, not as a file on disk.':'YouTube couldn’t play this video (error '+e.data+'). Check the link.')}}})};
 {const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=()=>toast('Couldn’t load YouTube. Check the internet connection.');document.head.appendChild(s)}
+/* Ad helper: YouTube may play an ad first. The player is hidden (it would give the answer away),
+   so "peek" shows only its bottom-right corner, where the Skip button appears, and hides again once the song plays. */
+let peekOn=false,clipStart=null,clipLen=null,lastT=-1,ticks=0;
+function peek(on){peekOn=on;ticks=0;$('#ytwrap').classList.toggle('peek',on)}
+$('#peekx').onclick=()=>peek(false);
+const PEEK='<button type="button" class="link" data-peek>Ad playing? Show the Skip button</button>';
+document.addEventListener('click',e=>{if(e.target.closest('[data-peek]'))peek(true)});
 function playClip(id,start,len){
   if(!ytReady){pending=[id,start,len];toast('Loading the player…');return}
+  clipStart=start;clipLen=len||null;lastT=-1;ticks=0;
   clipEnd=len?start+len:null;
   const o={videoId:id,startSeconds:start};if(len)o.endSeconds=start+len;
   yt.loadVideoById(o)}
-function stopAudio(){clipEnd=null;pending=null;try{ytReady&&yt.stopVideo()}catch(e){}document.body.classList.remove('playing')}
-setInterval(()=>{if(clipEnd!=null&&ytReady){try{if(yt.getCurrentTime()>=clipEnd-0.05){yt.pauseVideo();clipEnd=null}}catch(e){}}},80);
+function stopAudio(){clipEnd=null;pending=null;peek(false);try{ytReady&&yt.stopVideo()}catch(e){}document.body.classList.remove('playing')}
+setInterval(()=>{if(!ytReady)return;try{const t=yt.getCurrentTime();
+  if(peekOn&&clipStart!=null){ // song (not ad) is playing when time moves forward inside the clip window
+    const inClip=t>=clipStart-0.5&&t<=clipStart+(clipLen||36000)+1;
+    ticks=inClip&&t>lastT+0.02&&yt.getPlayerState()===1?ticks+1:0;if(ticks>=4)peek(false)}
+  lastT=t;
+  if(clipEnd!=null&&t>=clipEnd-0.05){yt.pauseVideo();clipEnd=null}}catch(e){}},80);
 
 /* ---------- modal ---------- */
 let onModalClose=null;
@@ -270,7 +292,7 @@ function openEditor(ci,r){
    <div class="trio"><b>Giveaway<br><small style="color:var(--mut);font-weight:400">worth 50</small></b><label class="field"><span>Start (m:ss)</span><input id="h2s" value="${k.h2?fmtT(k.h2.start):''}" placeholder="5:15"></label><label class="field"><span>Seconds</span><input id="h2l" type="number" min="0.5" step="0.5" value="${k.h2?k.h2.len:''}" placeholder="10"></label><button type="button" class="btn sm ghost" data-pv="h2">▶</button></div>
    <div class="trio"><b>Full song<br><small style="color:var(--mut);font-weight:400">for Play more</small></b><label class="field"><span>Start (m:ss)</span><input id="fs" value="${k.full?fmtT(k.full.start):''}" placeholder="4:24"></label><label class="field"><span>End (m:ss)</span><input id="fe" value="${k.full?fmtT(k.full.end):''}" placeholder="8:49"></label><button type="button" class="btn sm ghost" data-pv="full">▶</button></div>
   </details>
-  <div class="prevrow"><button class="btn gold" id="eprev">${EQ} ▶ Preview clip</button><button class="btn ghost" id="estop">■ Stop</button><label class="chk" style="margin:0"><input type="checkbox" id="eshow"> Show video</label></div>
+  <div class="prevrow"><button class="btn gold" id="eprev">${EQ} ▶ Preview clip</button><button class="btn ghost" id="estop">■ Stop</button><label class="chk" style="margin:0"><input type="checkbox" id="eshow"> Show video</label>${PEEK}</div>
   <p class="err" id="eerr"></p>
   <div class="acts">${k.url?'<button class="btn ghost danger" id="eclear">Clear card</button>':''}<span class="sp"></span><button class="btn ghost" id="ecancel">Cancel</button><button class="btn gold" id="esave">Save card</button></div>`);
   const url=$('#eurl'),st=$('#estart'),ln=$('#elen'),msg=$('#emsg');
@@ -387,7 +409,7 @@ function openPaste(){
   $('#ptxt').oninput=show;
   $('#pcancel').onclick=closeModal;
   const apply=g=>{g.cats=Array.from({length:COLS},(_,i)=>res.cats[i]||'Category '+(i+1));g.cards=Array.from({length:COLS},()=>Array(ROWS).fill(null));
-    res.rows.forEach(r=>{if(r.card)g.cards[r.ci][r.r]=r.card});save();closeModal();render();toast(`Imported ${filled(g)} songs.`)};
+    res.rows.forEach(r=>{if(r.card)g.cards[r.ci][r.r]=r.card});save();closeModal();render();toast(`Imported ${filled(g)} song${filled(g)===1?"":"s"}.`)};
   $('#pnew').onclick=()=>{const g=blankGame();g.name='New game';games[g.id]=g;curId=g.id;apply(g)};
   $('#preplace').onclick=()=>apply(game());
   $('#ptxt').focus()}
@@ -448,13 +470,13 @@ function renderClue(){
   const h2btn=h2open?(c.lvl>=2?`<button class="btn used" id="ch2">▶ Replay giveaway (${k.h2.len}s)</button>`:`<button class="btn" id="ch2">Giveaway · worth 50</button>`):'';
   if(c.phase!=='reveal')body=`<p class="who">${c.phase==='steal'?'Steal chance for':'Answering:'} <b>${esc(P[c.who].name)}</b></p>
    <button class="playbig" id="cplay">${EQ}<span>▶ Play clip</span></button>
-   <p class="meta">${k.len}-second clip. Replay as often as you like.</p>
+   <p class="meta">${k.len}-second clip. Replay as often as you like.<br>${PEEK}</p>
    ${h1btn||h2btn?`<div class="hints">${h1btn}${h2btn}</div>`:''}
    <div class="judge"><button class="btn ok" id="cok">✓ Correct</button><button class="btn no" id="cno">✗ Wrong</button></div>
    ${c.phase==='answer'?'<button class="link" id="cback">Picked the wrong card? Go back</button>':''}`;
   else body=`<p class="kicker">The song was</p><h2 class="answer">${esc(c.k.title)}</h2>${c.k.movie?`<p class="movie">${esc(c.k.movie)}</p>`:''}
    <p class="result">${c.winner!=null?`<b>${esc(P[c.winner].name)}</b> gets ${pts} points`:'Nobody got this one'}${c.lvl?` <span style="color:var(--mut)">(${c.lvl===2?'giveaway':'hint'} used)</span>`:''}</p>
-   <div class="judge"><button class="btn gold" id="cmore">${EQ} ♪ Play more</button><button class="btn ghost" id="cstop">■ Stop</button></div>
+   <div class="judge"><button class="btn gold" id="cmore">${EQ} ♪ Play more</button><button class="btn ghost" id="cstop">■ Stop</button></div><p class="meta" style="margin:8px 0 0">${PEEK}</p>
    <div class="acts" style="margin-top:22px"><button class="link" id="cundo">Undo</button><span class="sp"></span><button class="btn gold big" id="cdone">Back to board →</button></div>`;
   openModal(`<div class="cluehead"><span>${esc(play.game.cats[c.ci])}</span><span class="cpts">${pts}${c.lvl?`<span class="worth">was ${PTS[c.r]}</span>`:''}</span></div>${body}`,'clue');
   const on=(id,f)=>{const el=$('#'+id);if(el)el.onclick=f};
