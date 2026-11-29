@@ -201,7 +201,7 @@ async function fileURL(name){const k=findFile(name);if(!k)return null;if(urlCach
 /* src is a card with a file name */
 async function playClip(src,start,len){
   clipEnd=len?start+len:null;
-  if(!src.file){clipEnd=null;toast('This card has no MP3 yet. Set one in Setup.');return}
+  if(!src.file){clipEnd=null;toast('This card has no MP3 file name. In Setup, open the card (it says “Needs MP3”) and add one.');return}
   const u=await fileURL(src.file);
   if(!u){clipEnd=null;toast(`“${src.file}” isn’t loaded on this computer. In Setup, click Load MP3 files.`);return}
   if(audio.src!==u){audio.src=u;await new Promise(r=>{audio.onloadedmetadata=r;audio.onerror=r})}
@@ -230,7 +230,7 @@ const fsb=$('#fsbtn');
 fsb.onclick=e=>{e.stopPropagation();try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>toast('Your browser blocked full screen. Press F11 (Windows) or Ctrl+Cmd+F (Mac).'))}catch(err){toast('Press F11 (Windows) or Ctrl+Cmd+F (Mac) for full screen.')}};
 document.addEventListener('fullscreenchange',()=>{fsb.textContent=document.fullscreenElement?'Exit full screen':'Full screen';if(view==='board'&&$('#modal').hidden)renderBoard()});
 document.querySelector('.top nav').onclick=e=>{const b=e.target.closest('button[data-view]');if(!b)return;
-  if(b.dataset.view==='setup')go('setup');else go(play&&!play.done?'board':play&&play.done?'final':'players')};
+  if(b.dataset.view==='setup')go('setup');else go(play&&play.game.id===curId?(play.done?'final':'board'):'players')};
 
 /* ---------- SETUP ---------- */
 function renderSetup(){
@@ -302,7 +302,7 @@ function openEditor(ci,r){
     return {card:{file,start:s,len:l,title:t,movie:$('#emovie').value.trim(),h1,h2,full},needTitle:!t}};
   document.querySelectorAll('[data-pv]').forEach(b=>b.onclick=()=>{const x=read();$('#eerr').textContent=x.err||'';if(!x.card)return;const c=x.card,w=b.dataset.pv;
     if(w==='full'){if(c.full)playClip(c,c.full.start,c.full.end-c.full.start);else $('#eerr').textContent='Fill in the full song start and end first.'}
-    else if(c[w])playClip(c,c[w].start,c[w].len);else $('#eerr').textContent='Fill in that hint first.'});
+    else if(c[w])playClip(c,c[w].start,c[w].len);else $('#eerr').textContent=(w==='h1'?'This card has no Hint 1':'This card has no Giveaway')+'. Type its start time and seconds in that row to add one.'});
     $('#eprev').onclick=()=>{const x=read();$('#eerr').textContent=x.err||'';if(x.card)playClip(x.card,x.card.start,x.card.len)};
   $('#estop').onclick=stopAudio;
   $('#ecancel').onclick=closeModal;
@@ -406,18 +406,18 @@ function renderPlayers(){
   app.innerHTML=`<section class="band narrow"><h1>Who’s playing?</h1>
   <p class="lead">${esc(g.name)} · ${n} of 20 songs ready${n&&n<20?`. The ${20-n} empty cards will be skipped.`:''}</p>
   ${(()=>{const m=g.cards.flat().filter(k=>k&&k.file&&!findFile(k.file)),nf=g.cards.flat().filter(k=>k&&!k.file).length;return (m.length?`<p class="err">${m.length} card${m.length>1?'s use MP3s that aren’t':' uses an MP3 that isn’t'} loaded on this computer: ${esc([...new Set(m.map(k=>k.file))].join(', '))}. Load them in Setup first.</p>`:'')+(nf?`<p class="err">${nf} card${nf>1?'s still have':' still has'} an old YouTube link and need${nf>1?'':'s'} an MP3. Fix ${nf>1?'them':'it'} in Setup.</p>`:'')})()}
-  ${resume?`<div class="resume"><span>“${esc(play.game.name)}” is in progress: ${usedCount()} of ${filled(play.game)} cards played.</span><button class="btn gold" id="resume">Resume game</button></div>`:''}
+  ${resume?`<div class="resume"><span>${play.game.id===curId?`This game is in progress: ${usedCount()} of ${filled(play.game)} cards played.`:`A different game, “${esc(play.game.name)}”, is still in progress. Start below to play “${esc(g.name)}” instead.`}</span><button class="btn ${play.game.id===curId?'gold':'ghost'}" id="resume">Resume “${esc(play.game.name)}”</button></div>`:''}
   <form id="pf">${Array.from({length:6},(_,i)=>`<label class="field row"><span>Player ${i+1}</span><input name="p${i}" value="${esc(last[i]||'')}" placeholder="${i<2?'Name':'Optional'}" maxlength="24" autocomplete="off"></label>`).join('')}
   <label class="chk"><input type="checkbox" id="shuf"> Shuffle the turn order</label>
-  <p class="err" id="perr"></p><button class="btn gold big" type="submit">${resume?'Start a new game':'Start game'}</button></form></section>`;
-  if(resume)$('#resume').onclick=()=>go('board');
+  <p class="err" id="perr"></p><button class="btn gold big" type="submit">Start “${esc(g.name)}”</button></form></section>`;
+  if(resume)$('#resume').onclick=()=>{if(games[play.game.id]){curId=play.game.id;save()}go('board')};
   $('#pf').onsubmit=async e=>{e.preventDefault();
     const raw=Array.from({length:6},(_,i)=>e.target['p'+i].value.trim()),names=raw.filter(Boolean);
     const er=m=>$('#perr').textContent=m;
     if(!n)return er('Add at least one song in Setup first.');
     if(names.length<2)return er('Enter at least 2 players.');
     if(new Set(names.map(x=>x.toLowerCase())).size!==names.length)return er('Each player needs a different name.');
-    if(resume&&!await ask('Start a new game? The current one will end.','Start new'))return;
+    if(resume&&!await ask(`Start “${g.name}”? The game in progress (“${play.game.name}”) will end.`,'Start'))return;
     LS.set('gg.names',raw);
     const order=$('#shuf').checked?names.map(v=>[Math.random(),v]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]):names;
     play={game:JSON.parse(JSON.stringify(g)),players:order.map(name=>({name,score:0})),turn:0,used:{},done:false};
@@ -491,7 +491,7 @@ function renderFinal(){
   $('#newp').onclick=()=>{play.done=true;savePlay();go('players')};
   $('#tosetup').onclick=()=>go('setup')}
 
-go(play&&!play.done?'board':'setup');
+go(play&&!play.done&&play.game.id===curId?'board':'setup');
 }
 </script>
 </body>
