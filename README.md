@@ -33,6 +33,16 @@ In Setup, click **Paste from spreadsheet**. Copy your rows *with the header row*
 
 Games are saved in this browser. Use **Export** to save a game as a file and **Import** to load it on another computer.
 
+## MP3 songs (no ads)
+
+Each card can use a YouTube link **or** an MP3 file name.
+
+1. In Setup, click **Load MP3 files** and choose your MP3s. They are saved in this browser on this computer only. Nothing is uploaded, and the files are not part of this repository.
+2. In your spreadsheet's URL column, write the file name, for example `Jewel Thief (1967).mp3`. The `.mp3` ending is optional.
+3. Times are positions in that MP3, so one MP3 can hold many songs. Times past an hour are written as `1:05:30`.
+
+Cards whose MP3 isn't loaded show **MP3 missing** in Setup. On another computer, load the same files again.
+
 ## Tips
 
 - Some music labels block their videos from playing on other sites. If a card shows that error, use a different upload of the same song.

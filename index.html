@@ -203,7 +203,7 @@ window.onYouTubeIframeAPIReady=()=>{
   if(/^https?:/.test(location.protocol))pv.origin=location.origin;
   yt=new YT.Player('yt',{width:'200',height:'200',playerVars:pv,events:{
     onReady:()=>{ytReady=true;if(pending){const p=pending;pending=null;playClip(...p)}},
-    onStateChange:e=>document.body.classList.toggle('playing',e.data===1),
+    onStateChange:e=>{if(mode!=='file')document.body.classList.toggle('playing',e.data===1)},
     onError:e=>{document.body.classList.remove('playing');clipEnd=null;
       toast([101,150].includes(e.data)?'This video’s owner blocks playing it on other sites. Use a different upload of the song.':e.data===153||e.data===152?'YouTube refused to play here. Open the game from its web link, not as a file on disk.':'YouTube couldn’t play this video (error '+e.data+'). Check the link.')}}})};
 {const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';s.onerror=()=>toast('Couldn’t load YouTube. Check the internet connection.');document.head.appendChild(s)}
@@ -214,19 +214,52 @@ function peek(on){peekOn=on;ticks=0;$('#ytwrap').classList.toggle('peek',on)}
 $('#peekx').onclick=()=>peek(false);
 const PEEK='<button type="button" class="link" data-peek>Ad playing? Show the Skip button</button>';
 document.addEventListener('click',e=>{if(e.target.closest('[data-peek]'))peek(true)});
-function playClip(id,start,len){
-  if(!ytReady){pending=[id,start,len];toast('Loading the player…');return}
-  clipStart=start;clipLen=len||null;lastT=-1;ticks=0;
-  clipEnd=len?start+len:null;
-  const o={videoId:id,startSeconds:start};if(len)o.endSeconds=start+len;
+/* ---------- MP3 files: stored in this browser (IndexedDB), never uploaded anywhere ---------- */
+const IDB={db:null,
+  open(){return this.db||(this.db=new Promise((res,rej)=>{const r=indexedDB.open('gaani-gammat',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}))},
+  async tx(mode,f){const d=await this.open();return new Promise((res,rej)=>{const t=d.transaction('files',mode),q=f(t.objectStore('files'));t.oncomplete=()=>res(q&&q.result);t.onerror=()=>rej(t.error)})},
+  put(k,v){return this.tx('readwrite',st=>st.put(v,k))},get(k){return this.tx('readonly',st=>st.get(k))},
+  keys(){return this.tx('readonly',st=>st.getAllKeys())},del(k){return this.tx('readwrite',st=>st.delete(k))}};
+let fileKeys=new Set();
+const stripExt=n=>String(n||'').trim().toLowerCase().replace(/\.(mp3|m4a|aac|wav|ogg|opus|flac)$/,'');
+const findFile=n=>{const a=String(n||'').trim().toLowerCase(),b=stripExt(n);if(fileKeys.has(a))return a;for(const k of fileKeys)if(stripExt(k)===b)return k;return null};
+const isFileRef=v=>!!String(v||'').trim()&&!/^https?:|youtu|^www\./i.test(String(v).trim());
+IDB.keys().then(k=>{fileKeys=new Set(k);if(view==='setup'&&$('#modal').hidden)render()}).catch(()=>{});
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+async function loadFiles(list){let n=0;for(const f of list){if(!/^audio\/|\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i.test(f.type+' '+f.name))continue;
+    try{await IDB.put(f.name.toLowerCase(),f);fileKeys.add(f.name.toLowerCase());n++}catch(e){toast('Couldn’t save '+f.name+'. The browser may be out of space.');}}
+  toast(n?`Loaded ${n} song file${n===1?'':'s'}.`:'No audio files were chosen.');render()}
+const audio=new Audio();audio.preload='auto';
+audio.onplaying=()=>document.body.classList.add('playing');audio.onpause=audio.onended=()=>document.body.classList.remove('playing');
+let mode=null;const urlCache={};
+async function fileURL(name){const k=findFile(name);if(!k)return null;if(urlCache[k])return urlCache[k];const b=await IDB.get(k);return b?(urlCache[k]=URL.createObjectURL(b)):null}
+
+/* src is a card: {id} for YouTube or {file} for an MP3 */
+async function playClip(src,start,len){
+  clipStart=start;clipLen=len||null;lastT=-1;ticks=0;clipEnd=len?start+len:null;
+  if(src.file){
+    try{ytReady&&yt.pauseVideo()}catch(e){}peek(false);mode='file';
+    const u=await fileURL(src.file);
+    if(!u){clipEnd=null;toast(`“${src.file}” isn’t loaded on this computer. In Setup, click Load MP3 files.`);return}
+    if(audio.src!==u){audio.src=u;await new Promise(r=>{audio.onloadedmetadata=r;audio.onerror=r})}
+    if(start>audio.duration){toast(`The start time is past the end of “${src.file}”.`);return}
+    audio.currentTime=start;
+    try{await audio.play();if('mediaSession' in navigator&&window.MediaMetadata)navigator.mediaSession.metadata=new MediaMetadata({title:'Gaani Gammat'})}
+    catch(e){toast('The browser blocked the sound. Click Play again.')}
+    return}
+  audio.pause();mode='yt';
+  if(!ytReady){pending=[src,start,len];toast('Loading the player…');return}
+  const o={videoId:src.id,startSeconds:start};if(len)o.endSeconds=start+len;
   yt.loadVideoById(o)}
-function stopAudio(){clipEnd=null;pending=null;peek(false);try{ytReady&&yt.stopVideo()}catch(e){}document.body.classList.remove('playing')}
-setInterval(()=>{if(!ytReady)return;try{const t=yt.getCurrentTime();
+function stopAudio(){clipEnd=null;pending=null;peek(false);audio.pause();try{ytReady&&yt.stopVideo()}catch(e){}document.body.classList.remove('playing')}
+setInterval(()=>{try{
+  if(mode==='file'){if(clipEnd!=null&&audio.currentTime>=clipEnd-0.03){audio.pause();clipEnd=null}return}
+  if(!ytReady)return;const t=yt.getCurrentTime();
   if(peekOn&&clipStart!=null){ // song (not ad) is playing when time moves forward inside the clip window
     const inClip=t>=clipStart-0.5&&t<=clipStart+(clipLen||36000)+1;
     ticks=inClip&&t>lastT+0.02&&yt.getPlayerState()===1?ticks+1:0;if(ticks>=4)peek(false)}
   lastT=t;
-  if(clipEnd!=null&&t>=clipEnd-0.05){yt.pauseVideo();clipEnd=null}}catch(e){}},80);
+  if(clipEnd!=null&&t>=clipEnd-0.05){yt.pauseVideo();clipEnd=null}}catch(e){}},40);
 
 /* ---------- modal ---------- */
 let onModalClose=null;
@@ -254,13 +287,13 @@ function renderSetup(){
   app.innerHTML=`<section class="band">
   <div class="bar"><label class="lbl">Game <select id="gsel">${Object.values(games).map(x=>`<option value="${esc(x.id)}"${x.id===curId?' selected':''}>${esc(x.name||'Untitled')}</option>`).join('')}</select></label>
    <button class="btn ghost" id="gnew">New</button><button class="btn ghost" id="gdup">Duplicate</button><button class="btn ghost danger" id="gdel">Delete</button>
-   <span class="sp"></span><button class="btn gold" id="gpaste">Paste from spreadsheet</button><button class="btn ghost" id="gexp">Export</button><label class="btn ghost file">Import<input type="file" id="gimp" accept=".json,application/json"></label></div>
+   <span class="sp"></span><button class="btn gold" id="gpaste">Paste from spreadsheet</button><label class="btn ghost file" title="Songs stay in this browser on this computer">Load MP3 files (${fileKeys.size})<input type="file" id="gmp3" multiple accept="audio/*,.mp3,.m4a"></label><button class="btn ghost" id="gexp">Export</button><label class="btn ghost file">Import<input type="file" id="gimp" accept=".json,application/json"></label></div>
   <div class="titlerow"><input id="gnm" class="big" value="${esc(g.name)}" aria-label="Game name" maxlength="40">
    <div class="prog"><b>${n}</b> of 20 cards ready<div class="meter"><i style="width:${n/20*100}%"></i></div></div></div>
   <div class="marquee"><div class="board">
    ${g.cats.map((c,ci)=>`<input class="cat" data-ci="${ci}" value="${esc(c)}" aria-label="Category ${ci+1} name" maxlength="30">`).join('')}
    ${PTS.map((p,r)=>g.cats.map((_,ci)=>{const k=g.cards[ci][r];
-     return `<button class="tile${k?'':' empty'}" data-ci="${ci}" data-r="${r}"><span class="pts">${p}</span><span class="sub">${k?esc(k.title)+' · '+k.len+'s'+(k.h1||k.h2?' · hint':''):'+ Add song'}</span></button>`}).join('')).join('')}
+     return `<button class="tile${k?'':' empty'}" data-ci="${ci}" data-r="${r}"><span class="pts">${p}</span><span class="sub">${k?(k.file&&!findFile(k.file)?'<b style="color:#ff9aa0">MP3 missing</b> · ':'')+esc(k.title)+' · '+k.len+'s'+(k.h1||k.h2?' · hint':''):'+ Add song'}</span></button>`}).join('')).join('')}
   </div></div>
   <p class="hint">Click a card to add its song. Short clips make a card harder, so put them on the high-point rows.</p>
   <div class="cta"><button class="btn gold big" id="toplay">Next: add players →</button></div></section>`;
@@ -274,13 +307,14 @@ function renderSetup(){
   $('#gdel').onclick=async()=>{if(!await ask(`Delete “${g.name||'Untitled'}”?`,'Delete'))return;delete games[g.id];if(!Object.keys(games).length){const x=blankGame();games[x.id]=x}curId=Object.keys(games)[0];save();render()};
   $('#gexp').onclick=()=>exportGame(g);
   $('#gpaste').onclick=openPaste;
+  $('#gmp3').onchange=e=>{const f=[...e.target.files];e.target.value='';if(f.length){toast('Loading '+f.length+' file'+(f.length>1?'s':'')+'…');loadFiles(f)}};
   $('#gimp').onchange=e=>{const f=e.target.files[0];if(f)importGame(f);e.target.value=''};
   $('#toplay').onclick=()=>go('players')}
 
 function openEditor(ci,r){
   const g=game(),k=g.cards[ci][r]||{};
   openModal(`<h2>${esc(g.cats[ci])} · ${PTS[r]}</h2>
-  <label class="field"><span>YouTube link</span><input id="eurl" value="${esc(k.url||'')}" placeholder="https://www.youtube.com/watch?v=…" inputmode="url" autocomplete="off"><small id="emsg"></small></label>
+  <label class="field"><span>YouTube link or MP3 file name</span><input id="eurl" value="${esc(k.url||'')}" placeholder="https://www.youtube.com/watch?v=…  or  Jewel Thief (1967).mp3" autocomplete="off" list="mp3list"><datalist id="mp3list">${[...fileKeys].map(f=>`<option value="${esc(f)}">`).join('')}</datalist><small id="emsg"></small></label>
   <div class="two">
    <div class="field"><span>Clip starts at (m:ss)</span><div class="nudge"><button type="button" class="btn sm ghost" data-n="-1">−1s</button><input id="estart" value="${k.url?fmtT(k.start):''}" placeholder="1:23" aria-label="Start time"><button type="button" class="btn sm ghost" data-n="1">+1s</button></div></div>
    <label class="field"><span>Clip length (seconds)</span><input id="elen" type="number" min="0.5" max="120" step="0.5" value="${k.len??''}" placeholder="3"><div class="chips">${[1,2,3,5,8,12,15].map(x=>`<button type="button" class="chip" data-len="${x}">${x}s</button>`).join('')}</div></label>
@@ -298,14 +332,16 @@ function openEditor(ci,r){
   const url=$('#eurl'),st=$('#estart'),ln=$('#elen'),msg=$('#emsg');
   const chips=()=>document.querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',+c.dataset.len===+ln.value));
   const check=()=>{const p=parseYT(url.value);
-    if(!url.value.trim()){msg.textContent='Paste a link from YouTube. A link that includes a time (&t=83) fills in the start for you.';msg.className=''}
-    else if(p.id){msg.textContent='✓ Video found';msg.className='good';if(p.t!=null&&!st.value.trim())st.value=fmtT(p.t)}
+    if(!url.value.trim()){msg.textContent='Paste a YouTube link, or type the name of an MP3 you loaded with “Load MP3 files”.';msg.className=''}
+    else if(p.id){msg.textContent='✓ YouTube video found';msg.className='good';if(p.t!=null&&!st.value.trim())st.value=fmtT(p.t)}
+    else if(isFileRef(url.value)){const f=findFile(url.value);msg.textContent=f?'✓ MP3 loaded: '+f:'MP3 not loaded on this computer yet. Use “Load MP3 files” in Setup.';msg.className=f?'good':'bad'}
     else{msg.textContent='That doesn’t look like a YouTube video link.';msg.className='bad'}};
   url.oninput=check;check();chips();ln.oninput=chips;
   document.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{ln.value=c.dataset.len;chips()});
   document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{const v=parseT(st.value)||0;st.value=fmtT(Math.max(0,v+ +b.dataset.n))});
   const read=()=>{const p=parseYT(url.value),s=parseT(st.value),l=parseFloat(ln.value),t=$('#etitle').value.trim();
-    if(!p.id)return {err:'Add a valid YouTube link.'};
+    const file=!p.id&&isFileRef(url.value)?url.value.trim():null;
+    if(!p.id&&!file)return {err:'Add a YouTube link or an MP3 file name.'};
     if(s==null)return {err:'Enter the start time, like 1:23.'};
     if(!(l>0))return {err:'Enter how many seconds the clip plays.'};
     const opt=(a,b,name)=>{const sv=$(a).value.trim(),lv=$(b).value.trim();if(!sv&&!lv)return [null];
@@ -313,12 +349,12 @@ function openEditor(ci,r){
     const [h1,e1]=opt('#h1s','#h1l','Hint 1'),[h2,e2]=opt('#h2s','#h2l','Giveaway');if(e1||e2)return {err:e1||e2};
     const fsv=$('#fs').value.trim(),fev=$('#fe').value.trim();let full=null;
     if(fsv||fev){const a=parseT(fsv||'0'),b=parseT(fev);if(a==null||b==null||b<=a)return {err:'Full song: the end must be after the start.'};full={start:a,end:b}}
-    return {card:{url:url.value.trim(),id:p.id,start:s,len:l,title:t,movie:$('#emovie').value.trim(),h1,h2,full},needTitle:!t}};
+    return {card:{url:url.value.trim(),id:p.id,file,start:s,len:l,title:t,movie:$('#emovie').value.trim(),h1,h2,full},needTitle:!t}};
   document.querySelectorAll('[data-pv]').forEach(b=>b.onclick=()=>{const x=read();$('#eerr').textContent=x.err||'';if(!x.card)return;const c=x.card,w=b.dataset.pv;
-    if(w==='full'){if(c.full)playClip(c.id,c.full.start,c.full.end-c.full.start);else $('#eerr').textContent='Fill in the full song start and end first.'}
-    else if(c[w])playClip(c.id,c[w].start,c[w].len);else $('#eerr').textContent='Fill in that hint first.'});
+    if(w==='full'){if(c.full)playClip(c,c.full.start,c.full.end-c.full.start);else $('#eerr').textContent='Fill in the full song start and end first.'}
+    else if(c[w])playClip(c,c[w].start,c[w].len);else $('#eerr').textContent='Fill in that hint first.'});
   $('#eshow').onchange=e=>$('#ytwrap').classList.toggle('show',e.target.checked);
-  $('#eprev').onclick=()=>{const x=read();$('#eerr').textContent=x.err||'';if(x.card)playClip(x.card.id,x.card.start,x.card.len)};
+  $('#eprev').onclick=()=>{const x=read();$('#eerr').textContent=x.err||'';if(x.card)playClip(x.card,x.card.start,x.card.len)};
   $('#estop').onclick=stopAudio;
   $('#ecancel').onclick=closeModal;
   if(k.url)$('#eclear').onclick=()=>{g.cards[ci][r]=null;save();closeModal();render()};
@@ -333,9 +369,10 @@ function exportGame(g){const b=new Blob([JSON.stringify({app:'gaani-gammat',vers
   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);toast('Saved '+a.download+' to your downloads.')}
 const seg=(s,l)=>(+s>=0&&+l>0)?{start:+s,len:+l}:null;
 function cleanCard(c){if(!c||typeof c!=='object')return null;const id=parseYT(c.url).id||(/^[\w-]{11}$/.test(c.id)?c.id:null);
-  const s=+c.start,l=+c.len;if(!id||!(s>=0)||!(l>0)||!c.title)return null;
+  const file=!id&&(c.file||(isFileRef(c.url)?String(c.url).trim():''))||null;
+  const s=+c.start,l=+c.len;if(!(id||file)||!(s>=0)||!(l>0)||!c.title)return null;
   const h1=c.h1&&seg(c.h1.start,c.h1.len),h2=c.h2&&seg(c.h2.start,c.h2.len),full=c.full&&+c.full.end>+c.full.start&&+c.full.start>=0?{start:+c.full.start,end:+c.full.end}:null;
-  return {url:String(c.url||('https://youtu.be/'+id)),id,start:s,len:l,title:String(c.title).slice(0,80),movie:String(c.movie||'').slice(0,80),h1,h2,full}}
+  return {url:String(c.url||(id?'https://youtu.be/'+id:file)),id,file:file?String(file).slice(0,200):null,start:s,len:l,title:String(c.title).slice(0,80),movie:String(c.movie||'').slice(0,80),h1,h2,full}}
 function importGame(f){const rd=new FileReader();rd.onload=()=>{try{const o=JSON.parse(rd.result),src=o.game||o;
     const g=blankGame();g.name=String(src.name||'Imported game').slice(0,40);
     for(let i=0;i<COLS;i++){g.cats[i]=String((src.cats||[])[i]??g.cats[i]).slice(0,30);for(let r=0;r<ROWS;r++)g.cards[i][r]=cleanCard(((src.cards||[])[i]||[])[r])}
@@ -360,7 +397,7 @@ function mapHeader(h){const m={};let lastStart=null;
     else if(/give/.test(x))key='h2s';
     else if(/hint/.test(x))key='h1s';
     else if(/clip|^start/.test(x))key='cs';
-    else if(/url|link|youtube/.test(x))key='url';
+    else if(/url|link|youtube|file|mp3|audio|source/.test(x))key='url';
     else if(/point/.test(x))key='pts';
     else if(/categ|director|composer|music/.test(x))key='cat';
     else if(/movie|film|album/.test(x))key='movie';
@@ -372,14 +409,14 @@ function parseSheet(txt){
   let rows=splitRows(txt.trim()).filter(r=>r.some(c=>c.trim()));
   if(!rows.length)return {err:'Nothing pasted yet.'};
   let map;
-  if(rows[0].some(c=>/url|link|youtube/i.test(c))){map=mapHeader(rows[0]);rows=rows.slice(1)}
+  if(rows[0].some(c=>/url|link|youtube|file|mp3|audio|source/i.test(c))){map=mapHeader(rows[0]);rows=rows.slice(1)}
   else map=Object.fromEntries(COLS_DEF.map((k,i)=>[k,i]));
   if(map.cat==null)return {err:'I can’t find a Category column. Add one (for example "Music Director") as the first column.'};
   const cats=[],out=[];
   rows.forEach((r,ri)=>{const v=k=>map[k]==null?'':String(r[map[k]]??'').trim(),n=ri+1,errs=[],warn=[];
-    const T=(k,label)=>{const s=v(k);if(isNone(s))return null;const t=parseT(s);if(t==null){errs.push(`${label} “${s}” isn’t a time`);return null}if(t>=3600)warn.push(`${label} ${s} was read as over an hour. If you meant ${s.split(':').slice(0,2).join(':')}, format that column as Text in Excel`);return t};
+    const T=(k,label)=>{const s=v(k);if(isNone(s))return null;const t=parseT(s);if(t==null){errs.push(`${label} “${s}” isn’t a time`);return null}if(t>=3600&&/^\d{1,2}:\d{2}:00$/.test(s))warn.push(`${label} ${s} was read as over an hour. If you meant ${s.split(':').slice(0,2).join(':')}, format that column as Text in Excel`);return t};
     const cat=v('cat'),song=v('song'),p=parseYT(v('url')),pts=parseInt(v('pts').replace(/[^\d]/g,''),10);
-    if(!cat)errs.push('no category');if(!song)errs.push('no song');if(!p.id)errs.push('bad YouTube link');
+    if(!cat)errs.push('no category');if(!song)errs.push('no song');const file=!p.id&&isFileRef(v('url'))?v('url'):null;if(!p.id&&!file)errs.push('no YouTube link or MP3 file name');else if(file&&!findFile(file))warn.push(`MP3 “${file}” isn’t loaded yet`);
     if(!PTS.includes(pts))errs.push(`points must be 100, 200, 300, 400 or 500`);
     const cs=T('cs','Clip start'),cl=parseFloat(v('cl'));if(cs==null&&!errs.length)errs.push('no clip start');if(!(cl>0))errs.push('no clip duration');
     const hint=(sk,lk,label)=>{const s=T(sk,label+' start');if(s==null)return null;const l=parseFloat(v(lk));if(!(l>0)){errs.push(label+' has no duration');return null}return {start:s,len:l}};
@@ -388,12 +425,12 @@ function parseSheet(txt){
     if(fe!=null){if(fe>(fs||0))full={start:fs||0,end:fe};else errs.push('full song end is before its start')}
     if(h2&&!h1)warn.push('has a giveaway but no Hint 1, so the giveaway is offered first');
     let ci=cat?cats.indexOf(cat):-1;if(cat&&ci<0&&!errs.length){if(cats.length>=COLS)errs.push(`a 5th category (“${cat}”). The board holds 4`);else{cats.push(cat);ci=cats.length-1}}
-    out.push({n,cat,ci,r:PTS.indexOf(pts),pts,errs,warn,card:errs.length?null:{url:v('url'),id:p.id,start:cs,len:cl,title:song,movie:v('movie'),h1,h2,full}})});
+    out.push({n,cat,ci,r:PTS.indexOf(pts),pts,errs,warn,card:errs.length?null:{url:v('url'),id:p.id,file,start:cs,len:cl,title:song,movie:v('movie'),h1,h2,full}})});
   const seen={};out.forEach(o=>{if(!o.card)return;const key=o.ci+'-'+o.r;if(seen[key]){o.errs.push(`same category and points as row ${seen[key]}`);o.card=null}else seen[key]=o.n});
   return {cats,rows:out}}
 function openPaste(){
   openModal(`<h2>Paste from spreadsheet</h2>
-  <p class="hint" style="margin-top:0">In Excel or Google Sheets, select your rows <b>including the header row</b>, copy, and paste here. Columns: Category · Movie · Song · URL · Clip Start · Duration · Points · Hint 1 Start · Duration · Giveaway Start · Duration · Full Song Start · Full Song End. Write “None” or leave a cell blank when there’s no hint.</p>
+  <p class="hint" style="margin-top:0">In Excel or Google Sheets, select your rows <b>including the header row</b>, copy, and paste here. Columns: Category · Movie · Song · URL (a YouTube link or an MP3 file name) · Clip Start · Duration · Points · Hint 1 Start · Duration · Giveaway Start · Duration · Full Song Start · Full Song End. Write “None” or leave a cell blank when there’s no hint.</p>
   <textarea id="ptxt" spellcheck="false" placeholder="Paste here…" aria-label="Spreadsheet rows"></textarea>
   <div id="pout"></div>
   <div class="acts"><span class="sp"></span><button class="btn ghost" id="pcancel">Cancel</button><button class="btn ghost" id="preplace" disabled>Replace this game’s cards</button><button class="btn gold" id="pnew" disabled>Create new game</button></div>`,'wide');
@@ -419,6 +456,7 @@ function renderPlayers(){
   const g=game(),n=filled(g),last=LS.get('gg.names',[]),resume=play&&!play.done;
   app.innerHTML=`<section class="band narrow"><h1>Who’s playing?</h1>
   <p class="lead">${esc(g.name)} · ${n} of 20 songs ready${n&&n<20?`. The ${20-n} empty cards will be skipped.`:''}</p>
+  ${(()=>{const m=g.cards.flat().filter(k=>k&&k.file&&!findFile(k.file));return m.length?`<p class="err">${m.length} card${m.length>1?'s use MP3s that aren’t':' uses an MP3 that isn’t'} loaded on this computer: ${esc([...new Set(m.map(k=>k.file))].join(', '))}. Load them in Setup first.</p>`:''})()}
   ${resume?`<div class="resume"><span>“${esc(play.game.name)}” is in progress: ${usedCount()} of ${filled(play.game)} cards played.</span><button class="btn gold" id="resume">Resume game</button></div>`:''}
   <form id="pf">${Array.from({length:6},(_,i)=>`<label class="field row"><span>Player ${i+1}</span><input name="p${i}" value="${esc(last[i]||'')}" placeholder="${i<2?'Name':'Optional'}" maxlength="24" autocomplete="off"></label>`).join('')}
   <label class="chk"><input type="checkbox" id="shuf"> Shuffle the turn order</label>
@@ -470,23 +508,23 @@ function renderClue(){
   const h2btn=h2open?(c.lvl>=2?`<button class="btn used" id="ch2">▶ Replay giveaway (${k.h2.len}s)</button>`:`<button class="btn" id="ch2">Giveaway · worth 50</button>`):'';
   if(c.phase!=='reveal')body=`<p class="who">${c.phase==='steal'?'Steal chance for':'Answering:'} <b>${esc(P[c.who].name)}</b></p>
    <button class="playbig" id="cplay">${EQ}<span>▶ Play clip</span></button>
-   <p class="meta">${k.len}-second clip. Replay as often as you like.<br>${PEEK}</p>
+   <p class="meta">${k.len}-second clip. Replay as often as you like.${k.id?'<br>'+PEEK:''}</p>
    ${h1btn||h2btn?`<div class="hints">${h1btn}${h2btn}</div>`:''}
    <div class="judge"><button class="btn ok" id="cok">✓ Correct</button><button class="btn no" id="cno">✗ Wrong</button></div>
    ${c.phase==='answer'?'<button class="link" id="cback">Picked the wrong card? Go back</button>':''}`;
   else body=`<p class="kicker">The song was</p><h2 class="answer">${esc(c.k.title)}</h2>${c.k.movie?`<p class="movie">${esc(c.k.movie)}</p>`:''}
    <p class="result">${c.winner!=null?`<b>${esc(P[c.winner].name)}</b> gets ${pts} points`:'Nobody got this one'}${c.lvl?` <span style="color:var(--mut)">(${c.lvl===2?'giveaway':'hint'} used)</span>`:''}</p>
-   <div class="judge"><button class="btn gold" id="cmore">${EQ} ♪ Play more</button><button class="btn ghost" id="cstop">■ Stop</button></div><p class="meta" style="margin:8px 0 0">${PEEK}</p>
+   <div class="judge"><button class="btn gold" id="cmore">${EQ} ♪ Play more</button><button class="btn ghost" id="cstop">■ Stop</button></div>${k.id?`<p class="meta" style="margin:8px 0 0">${PEEK}</p>`:''}
    <div class="acts" style="margin-top:22px"><button class="link" id="cundo">Undo</button><span class="sp"></span><button class="btn gold big" id="cdone">Back to board →</button></div>`;
   openModal(`<div class="cluehead"><span>${esc(play.game.cats[c.ci])}</span><span class="cpts">${pts}${c.lvl?`<span class="worth">was ${PTS[c.r]}</span>`:''}</span></div>${body}`,'clue');
   const on=(id,f)=>{const el=$('#'+id);if(el)el.onclick=f};
-  on('cplay',()=>playClip(k.id,k.start,k.len));
-  on('ch1',()=>{if(c.lvl<1)c.lvl=1;renderClue();playClip(k.id,k.h1.start,k.h1.len)});
-  on('ch2',()=>{c.lvl=2;renderClue();playClip(k.id,k.h2.start,k.h2.len)});
+  on('cplay',()=>playClip(k,k.start,k.len));
+  on('ch1',()=>{if(c.lvl<1)c.lvl=1;renderClue();playClip(k,k.h1.start,k.h1.len)});
+  on('ch2',()=>{c.lvl=2;renderClue();playClip(k,k.h2.start,k.h2.len)});
   on('cok',()=>{stopAudio();P[c.who].score+=pts;c.winner=c.who;c.phase='reveal';savePlay();renderClue()});
   on('cno',()=>{stopAudio();if(c.phase==='answer'&&P.length>1){c.phase='steal';c.who=(play.turn+1)%P.length}else c.phase='reveal';renderClue()});
   on('cback',()=>{clue=null;closeModal()});
-  on('cmore',()=>k.full?playClip(k.id,k.full.start,k.full.end-k.full.start):playClip(k.id,k.start,0));
+  on('cmore',()=>k.full?playClip(k,k.full.start,k.full.end-k.full.start):playClip(k,k.start,0));
   on('cstop',stopAudio);
   on('cundo',()=>{stopAudio();P.forEach((p,i)=>p.score=c.snap[i]);c.phase='answer';c.who=play.turn;c.winner=null;savePlay();renderClue()});
   on('cdone',()=>{play.used[c.ci+'-'+c.r]={by:c.winner,pts,lvl:c.lvl};play.turn=(play.turn+1)%P.length;clue=null;
