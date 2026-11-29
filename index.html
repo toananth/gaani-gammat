@@ -37,6 +37,7 @@ h1{font-size:clamp(32px,5vw,48px);margin:0 0 6px;color:var(--gold2)}
 .btn.sm{padding:6px 10px;min-height:40px}
 .link{background:none;border:0;color:var(--mut);text-decoration:underline;cursor:pointer;padding:10px;min-height:44px}
 :focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+input::placeholder{color:#8a5a66;font-style:italic;opacity:1}
 input,select{background:#1d040a;border:1px solid #7a2a3c;border-radius:10px;padding:10px 12px;font-size:16px;min-height:44px;width:100%}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:16px}
 .bar select{width:auto;min-width:180px}
@@ -266,17 +267,17 @@ function renderSetup(){
 function openEditor(ci,r){
   const g=game(),k=g.cards[ci][r]||{};
   openModal(`<h2>${esc(g.cats[ci])} · ${PTS[r]}</h2>
-  <label class="field"><span>MP3 file name</span><input id="eurl" value="${esc(k.file||'')}" placeholder="Jewel Thief (1967).mp3" autocomplete="off" list="mp3list"><datalist id="mp3list">${[...fileKeys].map(f=>`<option value="${esc(f)}">`).join('')}</datalist><small id="emsg"></small></label>
+  <label class="field"><span>MP3 file name</span><input id="eurl" value="${esc(k.file||'')}" placeholder="Pick a loaded MP3" autocomplete="off" list="mp3list"><datalist id="mp3list">${[...fileKeys].map(f=>`<option value="${esc(f)}">`).join('')}</datalist><small id="emsg"></small></label>
   <div class="two">
-   <div class="field"><span>Clip starts at (m:ss)</span><div class="nudge"><button type="button" class="btn sm ghost" data-n="-1">−1s</button><input id="estart" value="${k.title?fmtT(k.start):''}" placeholder="1:23" aria-label="Start time"><button type="button" class="btn sm ghost" data-n="1">+1s</button></div></div>
-   <label class="field"><span>Clip length (seconds)</span><input id="elen" type="number" min="0.5" max="120" step="0.5" value="${k.len??''}" placeholder="3"><div class="chips">${[1,2,3,5,8,12,15].map(x=>`<button type="button" class="chip" data-len="${x}">${x}s</button>`).join('')}</div></label>
+   <div class="field"><span>Clip starts at (m:ss)</span><div class="nudge"><button type="button" class="btn sm ghost" data-n="-1">−1s</button><input id="estart" value="${k.title?fmtT(k.start):''}" placeholder="m:ss" aria-label="Start time"><button type="button" class="btn sm ghost" data-n="1">+1s</button></div></div>
+   <label class="field"><span>Clip length (seconds)</span><input id="elen" type="number" min="0.5" max="120" step="0.5" value="${k.len??''}" placeholder="sec"><div class="chips">${[1,2,3,5,8,12,15].map(x=>`<button type="button" class="chip" data-len="${x}">${x}s</button>`).join('')}</div></label>
   </div>
-  <label class="field"><span>Song title (the answer)</span><input id="etitle" value="${esc(k.title||'')}" placeholder="Tujhe Dekha To" maxlength="80"></label>
-  <label class="field"><span>Movie (optional)</span><input id="emovie" value="${esc(k.movie||'')}" placeholder="Dilwale Dulhania Le Jayenge" maxlength="80"></label>
+  <label class="field"><span>Song title (the answer)</span><input id="etitle" value="${esc(k.title||'')}" placeholder="Song name" maxlength="80"></label>
+  <label class="field"><span>Movie (optional)</span><input id="emovie" value="${esc(k.movie||'')}" placeholder="Movie name" maxlength="80"></label>
   <details class="opt"${k.h1||k.h2||k.full?' open':''}><summary>Hints and full song (optional)</summary>
-   <div class="trio"><b>Hint 1<br><small style="color:var(--mut);font-weight:400">half points</small></b><label class="field"><span>Start (m:ss)</span><input id="h1s" value="${k.h1?fmtT(k.h1.start):''}" placeholder="4:58"></label><label class="field"><span>Seconds</span><input id="h1l" type="number" min="0.5" step="0.5" value="${k.h1?k.h1.len:''}" placeholder="17"></label><button type="button" class="btn sm ghost" data-pv="h1">▶</button></div>
-   <div class="trio"><b>Giveaway<br><small style="color:var(--mut);font-weight:400">worth 50</small></b><label class="field"><span>Start (m:ss)</span><input id="h2s" value="${k.h2?fmtT(k.h2.start):''}" placeholder="5:15"></label><label class="field"><span>Seconds</span><input id="h2l" type="number" min="0.5" step="0.5" value="${k.h2?k.h2.len:''}" placeholder="10"></label><button type="button" class="btn sm ghost" data-pv="h2">▶</button></div>
-   <div class="trio"><b>Full song<br><small style="color:var(--mut);font-weight:400">for Play more</small></b><label class="field"><span>Start (m:ss)</span><input id="fs" value="${k.full?fmtT(k.full.start):''}" placeholder="4:24"></label><label class="field"><span>End (m:ss)</span><input id="fe" value="${k.full?fmtT(k.full.end):''}" placeholder="8:49"></label><button type="button" class="btn sm ghost" data-pv="full">▶</button></div>
+   <div class="trio"><b>Hint 1<br><small style="color:var(--mut);font-weight:400">half points</small></b><label class="field"><span>Start (m:ss)</span><input id="h1s" value="${k.h1?fmtT(k.h1.start):''}" placeholder="m:ss"></label><label class="field"><span>Seconds</span><input id="h1l" type="number" min="0.5" step="0.5" value="${k.h1?k.h1.len:''}" placeholder="sec"></label><button type="button" class="btn sm ghost" data-pv="h1">▶</button></div>
+   <div class="trio"><b>Giveaway<br><small style="color:var(--mut);font-weight:400">worth 50</small></b><label class="field"><span>Start (m:ss)</span><input id="h2s" value="${k.h2?fmtT(k.h2.start):''}" placeholder="m:ss"></label><label class="field"><span>Seconds</span><input id="h2l" type="number" min="0.5" step="0.5" value="${k.h2?k.h2.len:''}" placeholder="sec"></label><button type="button" class="btn sm ghost" data-pv="h2">▶</button></div>
+   <div class="trio"><b>Full song<br><small style="color:var(--mut);font-weight:400">for Play more</small></b><label class="field"><span>Start (m:ss)</span><input id="fs" value="${k.full?fmtT(k.full.start):''}" placeholder="m:ss"></label><label class="field"><span>End (m:ss)</span><input id="fe" value="${k.full?fmtT(k.full.end):''}" placeholder="m:ss"></label><button type="button" class="btn sm ghost" data-pv="full">▶</button></div>
   </details>
   <div class="prevrow"><button class="btn gold" id="eprev">${EQ} ▶ Preview clip</button><button class="btn ghost" id="estop">■ Stop</button></div>
   <p class="err" id="eerr"></p>
