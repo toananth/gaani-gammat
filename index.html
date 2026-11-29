@@ -201,18 +201,21 @@ const urlCache={};
 async function fileURL(name){const k=findFile(name);if(!k)return null;if(urlCache[k])return urlCache[k];const b=await IDB.get(k);return b?(urlCache[k]=URL.createObjectURL(b)):null}
 
 /* src is a card with a file name */
+let playGen=0;   // each play request gets a number; an older request that finishes loading late is ignored
 async function playClip(src,start,len){
-  clipEnd=len?start+len:null;
-  if(!src.file){clipEnd=null;toast('This card has no MP3 file name. In Setup, open the card (it says “Needs MP3”) and add one.');return}
-  const u=await fileURL(src.file);
-  if(!u){clipEnd=null;toast(`“${src.file}” isn’t loaded on this computer. In Setup, click Load MP3 files.`);return}
-  if(audio.src!==u){audio.src=u;await new Promise(r=>{audio.onloadedmetadata=r;audio.onerror=r})}
-  if(start>audio.duration){clipEnd=null;toast(`The start time is past the end of “${src.file}”.`);return}
+  const my=++playGen;clipEnd=null;audio.pause();
+  if(!src.file){toast('This card has no MP3 file name. In Setup, open the card (it says “Needs MP3”) and add one.');return}
+  const u=await fileURL(src.file);if(my!==playGen)return;
+  if(!u){toast(`“${src.file}” isn’t loaded on this computer. In Setup, click Load MP3 files.`);return}
+  if(audio.src!==u){audio.src=u;await new Promise(r=>{audio.onloadedmetadata=r;audio.onerror=r});if(my!==playGen)return}
+  if(start>audio.duration){toast(`The start time is past the end of “${src.file}”.`);return}
   audio.currentTime=start;
-  try{await audio.play();if('mediaSession' in navigator&&window.MediaMetadata)navigator.mediaSession.metadata=new MediaMetadata({title:'Gaani Gammat'})}
-  catch(e){toast('The browser blocked the sound. Click Play again.')}}
-function stopAudio(){clipEnd=null;audio.pause();document.body.classList.remove('playing')}
-setInterval(()=>{if(clipEnd!=null&&audio.currentTime>=clipEnd-0.03){audio.pause();clipEnd=null}},30);
+  clipEnd=len?start+len:null;   // set only now, so the old file's position can't trigger an early stop
+  try{await audio.play();if(my!==playGen){audio.pause();return}
+    if('mediaSession' in navigator&&window.MediaMetadata)navigator.mediaSession.metadata=new MediaMetadata({title:'Gaani Gammat'})}
+  catch(e){if(my===playGen)toast('The browser blocked the sound. Click Play again.')}}
+function stopAudio(){playGen++;clipEnd=null;audio.pause();document.body.classList.remove('playing')}
+setInterval(()=>{if(clipEnd!=null&&!audio.seeking&&audio.currentTime>=clipEnd-0.03){audio.pause();clipEnd=null}},30);
 
 /* ---------- modal ---------- */
 let onModalClose=null;
