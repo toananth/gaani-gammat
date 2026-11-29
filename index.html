@@ -114,6 +114,7 @@ textarea{width:100%;min-height:180px;background:#1d040a;border:1px solid #7a2a3c
 .ptab th{color:var(--mut);font-weight:600}
 .ptab td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ptab tr.bad td{color:#ff9aa0}
+.ptab tr.warn td:last-child{color:#ffd56e}
 .scroll{overflow-x:auto}
 .ok-line{color:#7fe0a8}
 @media(max-width:600px){.trio{grid-template-columns:1fr 1fr}.trio>b{grid-column:1/-1}}
@@ -244,7 +245,7 @@ function renderSetup(){
   <div class="marquee"><div class="board">
    ${g.cats.map((c,ci)=>`<input class="cat" data-ci="${ci}" value="${esc(c)}" aria-label="Category ${ci+1} name" maxlength="30">`).join('')}
    ${PTS.map((p,r)=>g.cats.map((_,ci)=>{const k=g.cards[ci][r];
-     return `<button class="tile${k?'':' empty'}" data-ci="${ci}" data-r="${r}"><span class="pts">${p}</span><span class="sub">${k?(!k.file?'<b style="color:#ff9aa0">Needs MP3</b> · ':!findFile(k.file)?'<b style="color:#ff9aa0">MP3 missing</b> · ':'')+esc(k.title)+' · '+k.len+'s'+(k.h1||k.h2?' · hint':''):'+ Add song'}</span></button>`}).join('')).join('')}
+     return `<button class="tile${k?'':' empty'}" data-ci="${ci}" data-r="${r}"><span class="pts">${p}</span><span class="sub">${k?(!k.file?'<b style="color:#ff9aa0">Needs MP3</b> · ':!findFile(k.file)?'<b style="color:#ff9aa0">MP3 missing</b> · ':'')+(songChecks(k).length?'<b style="color:#ffd56e">Check times</b> · ':'')+esc(k.title)+' · '+k.len+'s'+(k.h1||k.h2?' · hint':''):'+ Add song'}</span></button>`}).join('')).join('')}
   </div></div>
   <p class="hint">Click a card to add its song. Short clips make a card harder, so put them on the high-point rows.</p>
   <div class="cta"><button class="btn gold big" id="toplay">Next: add players →</button></div></section>`;
@@ -309,7 +310,10 @@ function openEditor(ci,r){
   if(k.title)$('#eclear').onclick=()=>{g.cards[ci][r]=null;save();closeModal();render()};
   $('#esave').onclick=()=>{const x=read();if(!x.err&&x.needTitle)x.err='Type the song title. It is the answer.';
     if(x.err){$('#eerr').textContent=x.err;return}
+    const w=songChecks(x.card),b=$('#esave');
+    if(w.length&&b.dataset.ok!=='1'){$('#eerr').textContent=w.join('. ')+'.';b.textContent='Save anyway';b.dataset.ok='1';return}
     g.cards[ci][r]=x.card;save();closeModal();render()};
+  document.querySelectorAll('#sheet input').forEach(i=>i.addEventListener('input',()=>{const b=$('#esave');b.dataset.ok='';b.textContent='Save card'}));
   url.focus()}
 
 function slug(s){return String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')}
@@ -317,6 +321,12 @@ function exportGame(g){const b=new Blob([JSON.stringify({app:'gaani-gammat',vers
   const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=(slug(g.name)||'game')+'.json';document.body.appendChild(a);a.click();
   setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);toast('Saved '+a.download+' to your downloads.')}
 const seg=(s,l)=>(+s>=0&&+l>0)?{start:+s,len:+l}:null;
+/* In a long MP3 holding many songs, a mistyped hint time silently plays a different song. Flag clips that look out of place. */
+function songChecks(c){const w=[],F=c.full,parts=[['Clip',{start:c.start,len:c.len}],['Hint 1',c.h1],['Giveaway',c.h2]];
+  for(const [name,x] of parts){if(!x)continue;
+    if(F){if(x.start<F.start-1||x.start+x.len>F.end+1)w.push(`${name} (${fmtT(x.start)}) is outside this song’s full-song times (${fmtT(F.start)}–${fmtT(F.end)}), so it may play a different song`)}
+    else if(name!=='Clip'&&Math.abs(x.start-c.start)>600)w.push(`${name} (${fmtT(x.start)}) is ${Math.round(Math.abs(x.start-c.start)/60)} min away from the clip (${fmtT(c.start)}). Check it’s the same song`)}
+  return w}
 function cleanCard(c){if(!c||typeof c!=='object')return null;
   const file=c.file||(isFileRef(c.url)?String(c.url).trim():null);   // old YouTube cards are kept but show "Needs MP3"
   const s=+c.start,l=+c.len;if(!(s>=0)||!(l>0)||!c.title)return null;
@@ -363,7 +373,9 @@ function parseSheet(txt){
   if(map.cat==null)return {err:'I can’t find a Category column. Add one (for example "Music Director") as the first column.'};
   const cats=[],out=[];
   rows.forEach((r,ri)=>{const v=k=>map[k]==null?'':String(r[map[k]]??'').trim(),n=ri+1,errs=[],warn=[];
-    const T=(k,label)=>{const s=v(k);if(isNone(s))return null;const t=parseT(s);if(t==null){errs.push(`${label} “${s}” isn’t a time`);return null}if(t>=3600&&/^\d{1,2}:\d{2}:00$/.test(s))warn.push(`${label} ${s} was read as over an hour. If you meant ${s.split(':').slice(0,2).join(':')}, format that column as Text in Excel`);return t};
+    let realHour=false;const suspects=[];
+    const T=(k,label)=>{const s=v(k);if(isNone(s))return null;const t=parseT(s);if(t==null){errs.push(`${label} “${s}” isn’t a time`);return null}
+      if(t>=3600){if(/^\d{1,2}:\d{2}:00$/.test(s))suspects.push([label,s]);else realHour=true}return t};
     const cat=v('cat'),song=v('song'),pts=parseInt(v('pts').replace(/[^\d]/g,''),10);
     if(!cat)errs.push('no category');if(!song)errs.push('no song');const file=isFileRef(v('url'))?v('url'):null;if(isWeb(v('url')))errs.push('this is a web link. Put the MP3 file name here');else if(!file)errs.push('no MP3 file name');else if(!findFile(file))warn.push(`MP3 “${file}” isn’t loaded yet`);
     if(!PTS.includes(pts))errs.push(`points must be 100, 200, 300, 400 or 500`);
@@ -374,6 +386,8 @@ function parseSheet(txt){
     if(fe!=null){if(fe>(fs||0))full={start:fs||0,end:fe};else errs.push('full song end is before its start')}
     if(h2&&!h1)warn.push('has a giveaway but no Hint 1, so the giveaway is offered first');
     let ci=cat?cats.indexOf(cat):-1;if(cat&&ci<0&&!errs.length){if(cats.length>=COLS)errs.push(`a 5th category (“${cat}”). The board holds 4`);else{cats.push(cat);ci=cats.length-1}}
+    if(!realHour)suspects.forEach(([l,x])=>warn.push(`${l} ${x} was read as over an hour. If you meant ${x.split(':').slice(0,2).join(':')}, format that column as Text in Excel`));
+    if(!errs.length)warn.push(...songChecks({start:cs,len:cl,h1,h2,full}));
     out.push({n,cat,ci,r:PTS.indexOf(pts),pts,errs,warn,card:errs.length?null:{file,start:cs,len:cl,title:song,movie:v('movie'),h1,h2,full}})});
   const seen={};out.forEach(o=>{if(!o.card)return;const key=o.ci+'-'+o.r;if(seen[key]){o.errs.push(`same category and points as row ${seen[key]}`);o.card=null}else seen[key]=o.n});
   return {cats,rows:out}}
@@ -389,7 +403,7 @@ function openPaste(){
     const good=res.rows.filter(r=>r.card).length,bad=res.rows.length-good;
     o.innerHTML=`<p class="${bad?'err':'ok-line'}">${good} of ${res.rows.length} rows ready${bad?`. Fix the ${bad} red row${bad>1?'s':''} in your sheet and paste again, or import without them.`:'.'}${good<20?` ${20-good} board cards will be empty.`:''}</p>
     <div class="scroll"><table class="ptab"><thead><tr><th>Row</th><th>Category</th><th>Pts</th><th>Song</th><th>Clip</th><th>Hints</th><th>Notes</th></tr></thead><tbody>
-    ${res.rows.map(r=>`<tr class="${r.card?'':'bad'}"><td class="n">${r.n}</td><td>${esc(r.cat)}</td><td class="n">${r.pts||''}</td><td>${esc(r.card?r.card.title:'')}</td><td class="n">${r.card?fmtT(r.card.start)+' · '+r.card.len+'s':''}</td><td>${r.card?[r.card.h1?'Hint 1':'',r.card.h2?'Giveaway':'',r.card.full?'Full song':''].filter(Boolean).join(', ')||'—':''}</td><td>${esc(r.errs.concat(r.warn).join('; '))}</td></tr>`).join('')}
+    ${res.rows.map(r=>`<tr class="${r.card?(r.warn.length?'warn':''):'bad'}"><td class="n">${r.n}</td><td>${esc(r.cat)}</td><td class="n">${r.pts||''}</td><td>${esc(r.card?r.card.title:'')}</td><td class="n">${r.card?fmtT(r.card.start)+' · '+r.card.len+'s':''}</td><td>${r.card?[r.card.h1?'Hint 1':'',r.card.h2?'Giveaway':'',r.card.full?'Full song':''].filter(Boolean).join(', ')||'—':''}</td><td>${esc(r.errs.concat(r.warn).join('; '))}</td></tr>`).join('')}
     </tbody></table></div>`;
     $('#pnew').disabled=$('#preplace').disabled=!good};
   $('#ptxt').oninput=show;
